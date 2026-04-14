@@ -197,32 +197,75 @@ export const resourceConfigs = {
         }),
       }
     },
-    columns: [
-      { key: 'id', label: 'ID', value: (item) => item.id ?? '-' },
-      {
+    columns: ({ filter } = {}) => {
+      const nameColumn = {
         key: 'name',
         label: 'Product',
-        value: (item) => localizedValue(item.name, 'Unnamed product'),
-      },
-      { key: 'sku', label: 'SKU', value: (item) => item.sku || '-' },
-      { key: 'barcode', label: 'Barcode', value: (item) => item.barcode || '-' },
-      {
-        key: 'category',
-        label: 'Category',
-        value: (item) => `Category ${item.category_id ?? '-'} / Sub ${item.sub_category_id ?? '-'}`,
-      },
-      {
-        key: 'countries',
-        label: 'Countries, Prices & Currencies',
-        value: (item) => productCountrySummary(item.countries),
-      },
-      {
+        value: (item) => {
+          const normalizedName =
+            item?.name ??
+            item?.product_name ??
+            (item?.name_en || item?.name_ar
+              ? {
+                  en: item?.name_en,
+                  ar: item?.name_ar,
+                }
+              : null)
+
+          return localizedValue(normalizedName, item?.name_en || item?.name_ar || 'Unnamed product')
+        },
+      }
+
+      const status = {
         key: 'status',
         label: 'Status',
         value: (item) => (item.is_active === false ? 'Inactive' : 'Active'),
         tone: (item) => (item.is_active === false ? 'muted' : 'success'),
-      },
-    ],
+      }
+
+      if (filter?.type === 'category') {
+        return [
+          { key: 'id', label: 'ID', value: (item) => item.id ?? item.product_id ?? '-' },
+          nameColumn,
+          {
+            key: 'countries',
+            label: 'Countries, Prices & Currencies',
+            value: (item) => productCountrySummary(item.countries),
+          },
+        ]
+      }
+
+      const base = [
+        { key: 'id', label: 'ID', value: (item) => item.id ?? '-' },
+        nameColumn,
+        { key: 'sku', label: 'SKU', value: (item) => item.sku || '-' },
+        { key: 'barcode', label: 'Barcode', value: (item) => item.barcode || '-' },
+        {
+          key: 'category',
+          label: 'Category',
+          value: (item) => `Category ${item.category_id ?? '-'} / Sub ${item.sub_category_id ?? '-'}`,
+        },
+      ]
+
+      if (filter?.type === 'country') {
+        return [
+          ...base,
+          { key: 'price', label: 'Price', value: (item) => item.price ?? '-' },
+          { key: 'currency', label: 'Currency', value: (item) => item.currency ?? '-' },
+          status,
+        ]
+      }
+
+      return [
+        ...base,
+        {
+          key: 'countries',
+          label: 'Countries, Prices & Currencies',
+          value: (item) => productCountrySummary(item.countries),
+        },
+        status,
+      ]
+    },
     describe(item) {
       return localizedValue(item.name, `Product #${item.id}`)
     },

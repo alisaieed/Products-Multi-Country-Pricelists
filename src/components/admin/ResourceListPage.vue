@@ -1,6 +1,6 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import api from '../../api'
 import { getResourceConfig } from '../../lib/resourceConfigs'
 
@@ -11,20 +11,77 @@ const props = defineProps({
   },
 })
 
+const router = useRouter()
+const route = useRoute()
+
 const config = getResourceConfig(props.resource)
 const items = ref([])
 const loading = ref(true)
 const error = ref('')
 
-const pageTitle = computed(() => config.label)
+const activeFilter = computed(() => {
+  if (props.resource !== 'products') return null
+
+  const countryId = route.query.country_id
+  if (countryId !== undefined && countryId !== null && String(countryId).trim() !== '') {
+    return { type: 'country', id: String(countryId) }
+  }
+
+  const categoryId = route.query.category_id
+  if (categoryId !== undefined && categoryId !== null && String(categoryId).trim() !== '') {
+    return { type: 'category', id: String(categoryId) }
+  }
+
+  return null
+})
+
+const pageTitle = computed(() => {
+  if (!activeFilter.value) return config.label
+  if (activeFilter.value.type === 'country') return `${config.label} (Country #${activeFilter.value.id})`
+  return `${config.label} (Category #${activeFilter.value.id})`
+})
+
+const columns = computed(() => {
+  if (typeof config.columns === 'function') {
+    return config.columns({ filter: activeFilter.value })
+  }
+  return config.columns
+})
+
+const resolveEndpoint = () => {
+  if (props.resource !== 'products' || !activeFilter.value) return config.endpoint
+
+  if (activeFilter.value.type === 'country') return `/products/country/${activeFilter.value.id}`
+  if (activeFilter.value.type === 'category') return `/products/category/${activeFilter.value.id}`
+
+  return config.endpoint
+}
 
 const loadItems = async () => {
   loading.value = true
   error.value = ''
 
   try {
-    const response = await api.get(config.endpoint)
-    items.value = Array.isArray(response.data) ? response.data : response.data?.data || []
+    const response = await api.get(resolveEndpoint())
+    const rawItems = Array.isArray(response.data) ? response.data : response.data?.data || []
+
+    if (props.resource === 'products' && activeFilter.value?.type === 'category') {
+      items.value = rawItems.map((row) => ({
+        id: row.product_id ?? row.id ?? null,
+        name: row.product_name ?? row.name ?? null,
+        countries: Array.isArray(row.countries)
+          ? row.countries.map((country) => ({
+              id: country.country_id ?? country.id ?? null,
+              country_id: country.country_id ?? country.id ?? null,
+              name: country.country_name ?? country.name ?? '',
+              currency: country.currency ?? '',
+              price: country.price ?? '',
+            }))
+          : [],
+      }))
+    } else {
+      items.value = rawItems
+    }
   } catch {
     error.value = `Failed to load ${config.label.toLowerCase()}.`
   } finally {
@@ -37,7 +94,30 @@ const cellTone = (column, item) => {
   return column.tone(item)
 }
 
+const rowClickable = computed(() => props.resource === 'countries' || props.resource === 'categories')
+
+const onRowClick = (item) => {
+  if (!rowClickable.value) return
+
+  if (props.resource === 'countries') {
+    router.push({ name: 'Products', query: { country_id: item.id } })
+    return
+  }
+
+  if (props.resource === 'categories') {
+    router.push({ name: 'Products', query: { category_id: item.id } })
+  }
+}
+
 onMounted(loadItems)
+
+watch(
+  () => [props.resource, route.query.country_id, route.query.category_id],
+  () => {
+    if (props.resource !== 'products') return
+    loadItems()
+  }
+)
 </script>
 
 <template>
@@ -61,24 +141,37 @@ onMounted(loadItems)
         <table class="resource-table">
           <thead>
             <tr>
-              <th v-for="column in config.columns" :key="column.key">{{ column.label }}</th>
+              <th v-for="column in columns" :key="column.key">{{ column.label }}</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in items" :key="item.id">
+            <tr
+              v-for="item in items"
+              :key="item.id"
+              :class="{ clickable: rowClickable }"
+              @click="onRowClick(item)"
+            >
               <td
-                v-for="column in config.columns"
+                v-for="column in columns"
                 :key="column.key"
                 :class="['cell', cellTone(column, item)]"
               >
                 {{ column.value(item) }}
               </td>
               <td class="actions-cell">
-                <RouterLink :to="`${config.routeBase}/${item.id}/edit`" class="secondary-button">
+                <RouterLink
+                  :to="`${config.routeBase}/${item.id}/edit`"
+                  class="secondary-button"
+                  @click.stop
+                >
                   Edit
                 </RouterLink>
-                <RouterLink :to="`${config.routeBase}/${item.id}/delete`" class="danger-link">
+                <RouterLink
+                  :to="`${config.routeBase}/${item.id}/delete`"
+                  class="danger-link"
+                  @click.stop
+                >
                   Delete
                 </RouterLink>
               </td>
@@ -150,6 +243,14 @@ onMounted(loadItems)
 
 .resource-table tbody tr:hover {
   background: #f8fbff;
+}
+
+.resource-table tbody tr.clickable {
+  cursor: pointer;
+}
+
+.resource-table tbody tr.clickable .actions-cell {
+  cursor: default;
 }
 
 .cell {
